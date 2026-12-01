@@ -69,6 +69,7 @@ Selected process: Agricultural Survey Data Import, Validation, Storage and Analy
 
 ## Current Phase II/III implementation files
 
+- `sql/02_install_remaining_objects.sql` — one-run installer for staging, import PL/SQL, reporting, audit trigger and analytical views.
 - `sql/05_plsql_features.sql` — staged-row validation, PL/SQL reporting function, explicit-cursor report, exception handling and loss-record audit trigger.
 - `sql/06_analytical_views.sql` — reusable production and loss-stage analytical views.
 - `sql/07_validation_and_demo.sql` — schema/object checks and demonstration queries.
