@@ -37,8 +37,8 @@ Use Run Script rather than repeatedly executing a selection. These are DDL scrip
 
 1. Preserve the original NISR CSVs and season-specific metadata. Do not edit the source files.
 2. Upload at least 500 rows of the relevant source data into the staging table, retaining source filename, season and source row number. The staging design stores each original row as JSON text so different A/B/C column sets can be preserved.
-3. The validation package currently checks that each staged raw payload is present and records rejects. It does not yet claim to parse every season-specific question into the normalized tables. That requires a verified source-to-target crosswalk and source file.
-4. Complete the question-by-question mapping using the season metadata and questionnaire; do not guess at codes, units, skip logic or special values.
+3. The validation package currently checks that each staged raw payload is present and records rejects. It does not yet parse every season-specific question into the normalized tables.
+4. The grouped source-to-target crosswalk is now documented in docs/design/data_dictionary.md. Code-label decoding, special-value handling and full automated CSV-to-table mapping still require the NISR questionnaire/codebook and actual source files; do not guess at codes, units or skip logic.
 5. Export docs/design/erd.md to docs/design/erd.png using diagrams.net or Mermaid-compatible tooling.
 6. Capture genuine screenshots of staging counts, object compilation and query output if required by the lecturer.
 
