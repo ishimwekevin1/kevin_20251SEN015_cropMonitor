@@ -25,11 +25,9 @@ FreeSQL is a shared hosted database service. The student's current account previ
 
 Run each script once, connected to the CropMonitor schema:
 
-1. sql/01_create_tables.sql — already executed and verified (16 core tables).
-2. sql/02_create_staging_tables.sql — creates STG_CROP_PRODUCTION and its index; execute once.
-3. sql/03_import_package.sql — starter reject/batch package; execute after staging table exists.
-4. sql/05_plsql_features.sql — adds audit logging, staging validation, reporting function and explicit-cursor report.
-5. sql/06_analytical_views.sql — creates reusable analytical views.
+1. sql/01_create_tables.sql — already executed and verified (16 core tables); do not rerun.
+2. sql/02_install_remaining_objects.sql — one combined installer that creates the staging table, import package, PL/SQL validation/reporting packages, audit trigger and analytical views. Run this once only.
+3. sql/07_validation_and_demo.sql — optional demonstration and verification queries after installation.
 
 Use Run Script rather than repeatedly executing a selection. These are DDL scripts and generally should be run once; a second run can return ORA-00955 because the object already exists. Do not drop existing project objects just to remove that message.
 
