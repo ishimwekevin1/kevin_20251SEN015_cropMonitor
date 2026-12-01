@@ -65,3 +65,14 @@ Selected process: Agricultural Survey Data Import, Validation, Storage and Analy
 - **Supporting explanation:** [business process explanation](docs/business_process/business_process_explanation.md).
 - **Submission artifacts:** `docs/business_process/`.
 
+
+
+## Current Phase II/III implementation files
+
+- `sql/05_plsql_features.sql` — staged-row validation, PL/SQL reporting function, explicit-cursor report, exception handling and loss-record audit trigger.
+- `sql/06_analytical_views.sql` — reusable production and loss-stage analytical views.
+- `sql/07_validation_and_demo.sql` — schema/object checks and demonstration queries.
+- `docs/design/data_dictionary.md` — expanded NISR source-to-target crosswalk, including season-specific fields and staging-only fields.
+- `docs/phase2_phase3_execution_guide.md` — run order, evidence requirements and FreeSQL CDB privilege limitations.
+
+**Implementation status:** the 16-table core schema is verified in FreeSQL. The additional PL/SQL scripts are prepared in the repository but must still be executed in the student's schema. Raw CSV upload, ERD image export and privileged PDB/tablespace/archive-log evidence remain outstanding.
