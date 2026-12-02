@@ -4,7 +4,7 @@ The app in `app.py` connects directly to the student's Oracle schema and queries
 
 ## Setup
 
-1. From this folder, install the repository dependencies: `python -m pip install -r requirements.txt`.
+1. From the repository root, install the dependencies: `python -m pip install -r scripts/requirements.txt`.
 2. Set environment variables in the shell (do not put credentials in source control):
    - `CROPMON_USER`
    - `CROPMON_PASSWORD`
