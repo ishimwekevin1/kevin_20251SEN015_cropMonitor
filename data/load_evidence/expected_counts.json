@@ -1,0 +1,55 @@
+{
+  "A": {
+    "source_rows_read": 2601,
+    "rows_rejected": 0,
+    "farm_unit": 962,
+    "plot": 1166,
+    "plot_crop": 2601,
+    "production_record": 2439,
+    "utilization_positive_rows": 5765,
+    "loss_record_positive_rows": 847,
+    "data_conflicts_logged": 33,
+    "data_quality_values_nulled": 5,
+    "estimated_bytes_data_only": 1170450
+  },
+  "B": {
+    "source_rows_read": 2374,
+    "rows_rejected": 0,
+    "farm_unit": 954,
+    "plot": 1143,
+    "plot_crop": 2374,
+    "production_record": 2221,
+    "utilization_positive_rows": 5657,
+    "loss_record_positive_rows": 631,
+    "data_conflicts_logged": 2,
+    "data_quality_values_nulled": 7,
+    "estimated_bytes_data_only": 1068300
+  },
+  "C": {
+    "source_rows_read": 134,
+    "rows_rejected": 0,
+    "farm_unit": 106,
+    "plot": 112,
+    "plot_crop": 134,
+    "production_record": 131,
+    "utilization_positive_rows": 338,
+    "loss_record_positive_rows": 35,
+    "data_conflicts_logged": 0,
+    "data_quality_values_nulled": 0,
+    "estimated_bytes_data_only": 60300
+  },
+  "TOTAL": {
+    "source_rows_read": 5109,
+    "rows_rejected": 0,
+    "farm_unit": 2022,
+    "plot": 2421,
+    "plot_crop": 5109,
+    "production_record": 4791,
+    "utilization_positive_rows": 11760,
+    "loss_record_positive_rows": 1513,
+    "data_conflicts_logged": 35,
+    "data_quality_values_nulled": 12,
+    "estimated_bytes_data_only": 2299050,
+    "estimated_bytes_incl_overhead": 5299050
+  }
+}
