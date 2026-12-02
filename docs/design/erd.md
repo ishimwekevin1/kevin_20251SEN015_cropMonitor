@@ -18,7 +18,6 @@ erDiagram
   LOSS_TYPE ||--o{ LOSS_RECORD : categorizes
   IMPORT_BATCH ||--o{ STG_CROP_PRODUCTION : stages
   IMPORT_BATCH ||--o{ IMPORT_REJECT : records
-  IMPORT_BATCH ||--o{ STG_CROP_PRODUCTION : loads
 ```
 
 Logical model is based on the existing schema. The separate grain of farmer-crop PRODUCTION_RECORD versus plot-crop PLOT_CROP is important to prevent duplicated farmer-crop loss/utilization totals. This Mermaid file is the editable source; the assignment still requires an exported PNG evidence file.
