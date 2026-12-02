@@ -1,12 +1,20 @@
-# Raw dataset storage
+# Raw NISR survey files
 
-Phase II requires the original source files to be stored here unchanged.
+**Project:** CropMonitor — Rwanda Crop Production and Post-Harvest Loss Monitoring System  
+**Student:** ISHIMWE Kevin | **ID:** 20251SEN015 | **Group:** B
 
-The source archive is available in the project's prior ChatGPT file history but has not yet been pushed into this repository. Preserve the downloaded CSVs exactly as supplied (do not edit the originals). Before public upload, review identifiers and dataset licence/privacy requirements.
+Place the original, unmodified NISR SAS 2024 Crop Production CSV exports in this folder using their source filenames. Earlier inspection recorded:
 
-Suggested layout:
-- `data/raw/Season_A__Crop_Production/sas_2024_seasonA_production.csv`
-- `data/raw/Season_B__Crop_Production/sas_2024_seasonB_production.csv`
-- `data/raw/Season_C__Crop_Production/sas_2024_seasonC_production.csv`
+| Season | Records | Columns in supplied export |
+|---|---:|---:|
+| A | 39,330 | 96 |
+| B | 35,584 | 98 |
+| C | 1,949 | 97 |
+| **Total** | **76,863** | Season-specific |
 
-The Phase II dataset card documents verified statistics from the three Crop Production CSVs.
+Source collection: https://data.gov.rw/collections/360cab66-ac0e-4aa0-9c5e-43c052d0bf0a  
+Dataset catalogue: https://data.gov.rw/datasets/f1fe0aa2-fbb5-4945-a4d7-796cd3703d00
+
+**Privacy:** the files include survey identifiers such as segment and farmer IDs. Keep immutable originals in restricted working storage for lecturer inspection. Do not publish raw microdata to this public GitHub repository until the NISR reuse terms and assignment anonymisation requirement have been checked and direct/indirect identifiers handled appropriately. This README documents the required location; it is not a substitute for the original CSV files.
+
+Do not edit originals. Create any anonymised/cleaned working copy separately and document transformations. See `data/dataset_card.md` and `docs/design/data_dictionary.md`.
