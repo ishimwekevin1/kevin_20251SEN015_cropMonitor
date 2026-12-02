@@ -75,9 +75,11 @@ def main() -> int:
         if pending:
             cursor.executemany(insert_sql, pending)
             inserted += len(pending)
+        # rows_read is maintained by CROPMON_IMPORT_PKG during validation.
+        # Do not pre-fill it here or the validator would count these rows twice.
         cursor.execute(
-            "UPDATE import_batch SET rows_read=:n, batch_status='STAGED' WHERE batch_id=:b",
-            n=inserted, b=batch_id)
+            "UPDATE import_batch SET batch_status='STAGED' WHERE batch_id=:b",
+            b=batch_id)
         connection.commit()
         print(f"Batch ID: {batch_id}\nSource: {args.file.name} (Season {args.season})")
         print(f"Rows staged: {inserted}\nStatus: STAGED")
