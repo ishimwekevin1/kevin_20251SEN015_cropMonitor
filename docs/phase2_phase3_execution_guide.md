@@ -1,59 +1,52 @@
-# Phase II & III execution notes and realistic completion status
+# Phase II & III — execution guide and verified handoff
 
-**Student:** ISHIMWE Kevin — 20251SEN015  
-**Group:** B  
-**Project:** CropMonitor  
+**Student:** ISHIMWE Kevin | **Student ID:** 20251SEN015 | **Group:** B  
+**Project:** Rwanda Crop Production and Post-Harvest Loss Monitoring System  
 **Course:** INSY 8311
 
-## What is already in the repository
+## Verified in the student's FreeSQL schema (2 December 2026)
 
-- The logical Oracle schema contains 16 core tables.
-- The project DDL was executed in the student's FreeSQL Oracle 26ai schema; the student confirmed all 16 tables are visible in USER_TABLES.
-- The initial five indexes were created by the same DDL run.
-- Phase II dataset card, normalization narrative, logical ERD source and working data dictionary are present.
-- Phase III scripts for PDB, user grants, tablespaces, archive-log checks and verification are prepared, but have not been run on a privileged CDB.
+The student executed the core schema and confirmed 16 tables. The remaining-object installer created the staging table, loss audit table and trigger, PL/SQL packages and two views. The student repaired `IMPORT_PKG` to use the actual `IMPORT_REJECT.REJECT_REASON` column. A query against `USER_OBJECTS` with `STATUS='INVALID'` returned no rows. This verifies compilation status only; it does not verify imported survey records or successful normalized loading.
 
-## Important environment distinction
+## Phase II deliverables and status
 
-FreeSQL is a shared hosted database service. The student's current account previously showed ordinary schema privileges such as CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE PROCEDURE, CREATE SEQUENCE, CREATE TRIGGER and CREATE TYPE. There is no evidence that it has SYSDBA/CDB privileges. Therefore:
+- Dataset card and source-to-target dictionary are in `data/` and `docs/design/`.
+- Logical ERD source is `docs/design/erd.md`; the assignment requires `docs/design/erd.png`.
+- The public repository currently contains a raw-data README, not the source CSVs. Keep immutable originals in restricted local `data/raw/` storage pending privacy/licence review.
+- Earlier inspection recorded 39,330 Season A, 35,584 Season B and 1,949 Season C rows (76,863 total); schemas differ by season. Reconfirm against the exact source copies used for submission.
+- Missing values are common due to questionnaire skip logic; do not replace them with zero. Do not recode 9999 or remove negative values without questionnaire evidence.
 
-- Creating a PDB, granting DBA, creating host datafiles/tablespaces, changing ARCHIVELOG mode and configuring EM Express cannot be assumed possible from this account.
-- Do not try privileged commands on a shared service, and do not claim those tasks are complete without actual server evidence.
-- If the lecturer requires these exact tasks, they must be run on an authorized local/lab CDB or demonstrated by an instructor-provided environment. If no such environment is available, submit the prepared scripts plus an honest limitation note and ask the lecturer whether an approved alternative is acceptable.
+## Data staging — scope boundary
 
-## SQL execution order
+`scripts/stage_crop_production.py` reads an original CSV using Python's CSV parser and stores each row as JSON in `STG_CROP_PRODUCTION`, preserving season-specific columns and source row order. It creates an `IMPORT_BATCH` record and marks the batch `STAGED`.
 
-Run each script once, connected to the CropMonitor schema:
+The current PL/SQL `CROPMON_IMPORT_PKG.VALIDATE_STAGED_BATCH` checks that each payload is present and marks it `VALIDATED` or `REJECTED`. It is a preliminary payload check, **not** field-level validation and **not** a loader into the 3NF fact tables. Do not report `rows_loaded` as populated until a separate, field-mapped normalized loader has been implemented and executed.
 
-1. sql/01_create_tables.sql — already executed and verified (16 core tables); do not rerun.
-2. sql/02_install_remaining_objects.sql — one combined installer that creates the staging table, import package, PL/SQL validation/reporting packages, audit trigger and analytical views. Run this once only.
-3. sql/07_validation_and_demo.sql — optional demonstration and verification queries after installation.
+### Loader prerequisites
 
-Use Run Script rather than repeatedly executing a selection. These are DDL scripts and generally should be run once; a second run can return ORA-00955 because the object already exists. Do not drop existing project objects just to remove that message.
+1. Install Python dependencies: `python -m pip install -r scripts/requirements.txt`.
+2. Set `CROPMON_USER`, `CROPMON_PASSWORD`, and `CROPMON_DSN` as environment variables. If FreeSQL requires an Oracle wallet, set `TNS_ADMIN` to its wallet directory and `ORACLE_WALLET_PASSWORD` if applicable. Never commit credentials or wallet files.
+3. Run one source file per batch, e.g. `python scripts/stage_crop_production.py --file data/raw/SeasonA_Crop_Production.csv --season A`.
+4. Verify counts with `sql/08_import_verification.sql`.
+5. Run the validation procedure only after staging verification. The final normalized-table load remains a separate task.
 
-## Phase II remaining evidence
+The loader uses CSV record ordinal (first data record = 1) for traceability; it does not assume CSV `id` is a business key.
 
-1. Preserve the original NISR CSVs and season-specific metadata. Do not edit the source files.
-2. Upload at least 500 rows of the relevant source data into the staging table, retaining source filename, season and source row number. The staging design stores each original row as JSON text so different A/B/C column sets can be preserved.
-3. The validation package currently checks that each staged raw payload is present and records rejects. It does not yet parse every season-specific question into the normalized tables.
-4. The grouped source-to-target crosswalk is now documented in docs/design/data_dictionary.md. Code-label decoding, special-value handling and full automated CSV-to-table mapping still require the NISR questionnaire/codebook and actual source files; do not guess at codes, units or skip logic.
-5. Export docs/design/erd.md to docs/design/erd.png using diagrams.net or Mermaid-compatible tooling.
-6. Capture genuine screenshots of staging counts, object compilation and query output if required by the lecturer.
+## Phase III privilege limitation
 
-## Phase III evidence checklist
+The assignment requires a PDB, PDB-local `kevin_admin` user with DBA role, data/index/temp tablespaces, archive-mode evidence and EM Express/DBA-panel evidence. FreeSQL is a shared hosted database. The student's prior privilege check did not establish SYSDBA/CDB privileges. Do not alter the shared server's archive mode or claim a PDB was created there. Run `database/setup/01`–`05` only on an authorized personal/lab CDB with DBA/SYSDBA access. Tablespace datafile paths must be valid on that Oracle host.
 
-- PDB name/open mode query from CDB root.
-- Admin account status and role from inside the PDB.
-- Data/index/temp tablespace sizes, autoextend and max sizes.
-- Archive-log mode query from CDB root; explain that it is CDB-wide.
-- EM Express port 5515 if supported; otherwise use the lecturer-approved SQL Developer DBA alternative.
-- Screenshots must show actual output from the authorized Oracle environment.
+Required tablespaces: data 100M, AUTOEXTEND NEXT 10M MAXSIZE 1G; index 50M, NEXT 10M MAXSIZE 500M; temporary 50M, NEXT 10M MAXSIZE 500M. EM Express port for student ID suffix 15 is 5515 if supported; otherwise use the instructor-approved SQL Developer DBA panel.
 
-## Data interpretation safeguards
+## Evidence still requiring the student's environment
 
-- The three inspected Crop Production files contain 76,863 rows in total: Season A 39,330, Season B 35,584, Season C 1,949.
-- Their schemas differ (96, 98 and 97 columns); preserve season-specific raw records.
-- Missing values are often caused by questionnaire skip logic. Do not fill all missing cells with zero.
-- Do not silently recode 9999 or remove negative values without checking the questionnaire.
-- Farmer-crop loss/utilization and plot-crop harvest have different grains. Do not multiply farmer-crop totals by plot rows.
-- These are survey sample observations. Do not label unweighted sums as national estimates.
+- Genuine FreeSQL screenshots/outputs for object status, staged row counts and analytical queries.
+- Authorized CDB/PDB screenshots and query outputs for Phase III; these cannot be fabricated from a shared schema.
+- Lecturer confirmation if a shared FreeSQL account is accepted as an alternative to the PDB/CDB task.
+
+## Grain and interpretation safeguards
+
+- `PRODUCTION_RECORD` is farmer-unit/crop grain; `PLOT_CROP` is plot/crop grain.
+- `UTILIZATION` and `LOSS_RECORD` attach to farmer-crop production records. Avoid summing these after a one-to-many plot join.
+- Reported loss (`s2q39`) is not interchangeable with separate loss-cause fields.
+- These are survey sample observations; unweighted sums are not national estimates.
