@@ -1,15 +1,17 @@
 -- ============================================================
--- Project: CropMonitor — Rwanda Crop Production & Post-Harvest Loss Monitoring System
+-- Project: Rwanda Crop Production and Post-Harvest Loss Monitoring System (CropMonitor)
 -- Student: ISHIMWE Kevin | Student ID: 20251SEN015 | Group: B
--- INSY 8311 — Database Development with PL/SQL
--- NOTE: Run only in the indicated container/privilege context.
+-- Course: INSY 8311 — Database Development with PL/SQL
 -- ============================================================
--- Phase III Task 2: Admin grants (run connected to the new PDB as SYSDBA)
--- The kevin_admin account is created by CREATE PLUGGABLE DATABASE in 01_create_pdb.sql.
+-- Phase III Task 2 — Run from CDB$ROOT as SYSDBA after creating the PDB.
+-- The PDB creation statement creates KEVIN_ADMIN. This script grants DBA
+-- inside the student's own PDB; do not run against a shared hosted service.
 
-ALTER SESSION SET CONTAINER = groupb_20251sen015_cropmon_db;
+ALTER SESSION SET CONTAINER = gb_20251sen015_kevin_crop_db;
 GRANT DBA TO kevin_admin;
 
--- Verify in PDB:
+-- Connect separately as KEVIN_ADMIN to the PDB service and verify:
+-- SHOW USER
+-- SELECT SYS_CONTEXT('USERENV','CON_NAME') AS connected_pdb FROM dual;
 -- SELECT username, account_status, default_tablespace, temporary_tablespace
--- FROM dba_users WHERE username='KEVIN_ADMIN';
+-- FROM user_users;
