@@ -46,6 +46,8 @@ This is a survey sample, not a census. Season C has fewer observations. Do not p
 - `docs/database/` — database design and ERD
 - `docs/presentation/` — presentation outline
 - `sql/` — Oracle DDL, staging, PL/SQL starter and analytical queries
+- `scripts/stage_crop_production.py` — CSV-to-JSON staging loader (staging only; normalized fact loading is separate)
+- `dashboard/app.py` — live Streamlit dashboard backed by Oracle analytical views
 - `SUBMISSION_CHECKLIST.md` — Phase 0 submission actions
 
 ## Selected references
