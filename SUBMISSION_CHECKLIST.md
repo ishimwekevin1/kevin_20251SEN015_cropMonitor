@@ -35,3 +35,36 @@
 - Lecturer: eric.maniraguha@auca.ac.rw
 
 **Phase 0 deadline shown on the assignment sheet:** 13 November 2026, 2:00 PM.
+
+
+---
+
+# Phase II–III and live application status (2 December 2026)
+
+## Phase II — sourcing, normalization and logical design
+- [x] Dataset card updated with NISR source, period, record meaning, quality counts and privacy cautions.
+- [x] Normalization narrative expanded with inspected Season C rows and UNF → 1NF → 2NF → 3NF dependencies.
+- [x] Source-to-target data dictionary and grain rules documented.
+- [x] Logical ERD source committed.
+- [x] Core 16-table schema created in the student's FreeSQL schema.
+- [x] Staging, audit, PL/SQL packages and analytical views created; student confirmed no INVALID objects after correcting IMPORT_PKG.
+- [x] CSV-to-JSON staging loader and staging verification SQL prepared.
+- [ ] Original CSV files retained in restricted `data/raw/` working storage and privacy/anonymisation review completed. Raw CSV bytes are not in the public repository.
+- [ ] Stage at least 500 source records and capture genuine batch/count evidence.
+- [ ] Implement and execute field-level mapping from staged JSON into normalized 3NF fact tables. The current validator checks payload presence only.
+- [ ] Export and commit `docs/design/erd.png`.
+- [ ] Execute analytical queries against populated normalized tables and capture actual results.
+
+## Phase III — PDB creation and database configuration
+- [x] Numbered PDB/admin/tablespace/archive-log/verification scripts prepared.
+- [x] PDB naming and lab password handling aligned with the assignment; no plaintext password is committed.
+- [ ] Execute PDB creation, admin grants, tablespaces and EM Express/DBA panel on an authorized personal/lab CDB.
+- [ ] Capture genuine PDB, user, tablespace, archive-mode and EM/DBA evidence.
+- [ ] Confirm with the lecturer whether the shared FreeSQL environment can be accepted as an alternative. Do not attempt CDB-level changes on the shared server.
+
+## Live application
+- [x] Streamlit dashboard source added; it queries Oracle analytical views and uses no mock data.
+- [ ] Configure the student's Oracle connection locally and launch the dashboard.
+- [ ] Populate normalized tables before expecting production/loss charts to contain observations.
+
+**Evidence policy:** a script or prepared artifact is not proof of execution. Only mark an execution/evidence item complete after the student's actual Oracle environment produces the result.
