@@ -50,21 +50,23 @@
 - [x] Staging, audit, PL/SQL packages and analytical views created; student confirmed no INVALID objects after correcting IMPORT_PKG.
 - [x] CSV-to-JSON staging loader and staging verification SQL prepared.
 - [ ] Original CSV files retained in restricted `data/raw/` working storage and privacy/anonymisation review completed. Raw CSV bytes are not in the public repository.
-- [ ] Stage at least 500 source records and capture genuine batch/count evidence.
-- [ ] Implement and execute field-level mapping from staged JSON into normalized 3NF fact tables. The current validator checks payload presence only.
+- [x] Stage and load 5,109 source records through three import batches into the normalized Oracle model; the completed Phase II load recorded zero rejected rows and passed the recorded validation checks (PR #10, merged 2 December 2026).
+- [x] Implement and execute field-level mapping from staged JSON into normalized 3NF fact tables; the Oracle load implementation is on `main`.
+- [ ] Capture fresh, clearly labelled screenshots/query output from the student's FreeSQL session showing the 5,109-row load, three batches and zero rejects.
 - [ ] Export and commit `docs/design/erd.png`.
-- [ ] Execute analytical queries against populated normalized tables and capture actual results.
+- [ ] Execute the analytical query set against the populated normalized tables and save actual result evidence. The query script is committed; screenshots/result exports still need to be collected.
 
 ## Phase III — PDB creation and database configuration
 - [x] Numbered PDB/admin/tablespace/archive-log/verification scripts prepared.
 - [x] PDB naming and lab password handling aligned with the assignment; no plaintext password is committed.
-- [ ] Execute PDB creation, admin grants, tablespaces and EM Express/DBA panel on an authorized personal/lab CDB.
-- [ ] Capture genuine PDB, user, tablespace, archive-mode and EM/DBA evidence.
-- [ ] Confirm with the lecturer whether the shared FreeSQL environment can be accepted as an alternative. Do not attempt CDB-level changes on the shared server.
+- [ ] PDB creation, PDB admin grants, tablespaces, archive-mode verification and EM Express/DBA panel remain unexecuted: the student has confirmed no access to a university/lab CDB, and FreeSQL does not provide the required CDB/SYSDBA privileges.
+- [ ] Ask the lecturer for an approved alternative: temporary access to an authorized CDB, a supervised lab session, or permission to submit the prepared scripts plus documented FreeSQL privilege limitation.
+- [ ] If access is granted, execute the scripts on that authorized CDB and capture genuine PDB, user, tablespace, archive-mode and EM/DBA evidence. Do not run CDB-level commands against shared FreeSQL.
 
 ## Live application
 - [x] Streamlit dashboard source added; it queries Oracle analytical views and uses no mock data.
 - [ ] Configure the student's Oracle connection locally and launch the dashboard.
-- [ ] Populate normalized tables before expecting production/loss charts to contain observations.
+- [x] Normalized tables populated by the verified 5,109-row Phase II load.
+- [ ] Configure the student's Oracle connection locally, launch the dashboard and capture screenshots of live charts.
 
-**Evidence policy:** a script or prepared artifact is not proof of execution. Only mark an execution/evidence item complete after the student's actual Oracle environment produces the result.
+**Evidence policy:** the 5,109-row/three-batch/zero-reject Phase II load is recorded as completed in the merged PR #10 work. Retain fresh database output/screenshots for submission. A prepared Phase III script is not proof of execution; do not mark PDB/tablespace/archive/EM tasks complete until an authorized CDB produces the result.
