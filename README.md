@@ -79,3 +79,14 @@ Selected process: Agricultural Survey Data Import, Validation, Storage and Analy
 - `docs/phase2_phase3_execution_guide.md` — run order, evidence requirements and FreeSQL CDB privilege limitations.
 
 **Implementation status (2 December 2026):** the student has executed the 16-table core schema and the remaining-object installer in FreeSQL Oracle 26ai. After correcting the `IMPORT_PKG` column name to match `IMPORT_REJECT.REJECT_REASON`, the student verified that `USER_OBJECTS` contains no `INVALID` objects. This confirms compilation, not data import or normalized fact loading. A Python CSV-to-JSON staging loader and staging-verification SQL are included under `scripts/` and `sql/`; they require the student's FreeSQL credentials and have not yet been run. The public repository does not contain raw microdata; preserve original files in restricted storage pending privacy review. Phase III PDB/CDB tasks require an authorized SYSDBA environment and have not been executed on FreeSQL. Genuine screenshots and `docs/design/erd.png` remain evidence items.
+
+
+## Phase II / III implementation status (4 December 2026)
+
+The project schema and PL/SQL/reporting objects were executed in shared FreeSQL Oracle 26ai. The student reports 18 project tables and no INVALID project objects after correcting the import package to use `IMPORT_REJECT.REJECT_REASON`.
+
+The normalized crop-production importer completed three source batches: Season A 39,330 rows, Season B 35,584 rows, and Season C 1,949 rows. The reported total is 76,863 rows loaded with zero rejected. An analytical query against the loaded database returned 182 rows. Genuine execution screenshots were captured locally for SQL validation, import-batch results, analytical query results, validation results and dashboard output; see `screenshots/README.md` for the evidence checklist. The ERD export is `docs/design/erd.png`.
+
+**Phase III environment note:** the student reports that the lecturer accepted the shared FreeSQL Oracle 26ai account as an alternative to the individual CDB/PDB task. This repository does not claim that a personal PDB was created or that CDB-level ARCHIVELOG, tablespace or EM Express administration was performed. The individual setup scripts remain reference scripts only.
+
+**Data interpretation:** `PRODUCTION_RECORD` is farmer-unit/crop grain and `PLOT_CROP` is plot/crop grain. `UTILIZATION` and `LOSS_RECORD` attach to farmer-crop production records and must not be summed after a one-to-many plot join. Reported loss (`s2q39`) is distinct from loss-cause fields. The data are survey sample observations; unweighted sums are not national estimates.
