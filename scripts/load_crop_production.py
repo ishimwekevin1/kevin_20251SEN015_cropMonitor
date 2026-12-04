@@ -1,477 +1,596 @@
+
 #!/usr/bin/env python3
-"""
-Student : ISHIMWE Kevin | ID: 20251SEN015 | Group: B | INSY 8311
-Project : Rwanda Crop Production and Post-Harvest Loss Monitoring System (CropMonitor)
-Script  : scripts/load_crop_production.py
+"""Load NISR 2024 Crop Production data into CropMonitor Oracle."""
 
-Loads NISR SAS 2024 Crop_Production CSVs (Seasons A, B, C) into the normalized
-CropMonitor schema (SEASON ... LOSS_RECORD), logging a batch per season and
-data conflicts / rejected rows in IMPORT_REJECT.
-
-SAFETY
-  * Credentials are NEVER stored. Username/password come from environment
-    variables or a hidden prompt.
-  * Raw CSVs are read from a local folder and must NOT be committed to GitHub.
-  * FreeSQL schema accounts have a ~10 MB tablespace quota, so by default a
-    reproducible sample of WHOLE farm units (~5,000 source rows, stratified by
-    season and district) is loaded. Use --full only on an Oracle instance with
-    enough space.
-  * Everything is ONE transaction: any error rolls the whole load back.
-
-USAGE (from the repository root)
-  python scripts/load_crop_production.py --data-dir "<path>/Rwanda_Seasonal_Agricultural_Survey_2024/datasets" --dry-run
-  python scripts/load_crop_production.py --data-dir "<path>/..../datasets"
-"""
-import argparse
-import getpass
+import csv
 import json
 import os
-import random
-import sys
-from collections import defaultdict
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
-import pandas as pd
+import oracledb
 
-AGR_YEAR = "2023/2024"
-SEASON_FILES = {
-    "A": ("Season_A__Crop_Production", "sas_2024_seasonA_production.csv"),
-    "B": ("Season_B__Crop_Production", "sas_2024_seasonB_production.csv"),
-    "C": ("Season_C__Crop_Production", "sas_2024_seasonC_production.csv"),
+BASE = Path.home() / "Downloads/Rwanda_Seasonal_Agricultural_Survey_2024/datasets"
+
+FILES = {
+    "A": BASE / "Season_A__Crop_Production/dataset/sas_2024_seasonA_production.csv",
+    "B": BASE / "Season_B__Crop_Production/dataset/sas_2024_seasonB_production.csv",
+    "C": BASE / "Season_C__Crop_Production/dataset/sas_2024_seasonC_production.csv",
 }
 
-# (USE_CODE, USE_LABEL, SOURCE_QUESTION)
-USE_TYPES = [
-    ("TRANSFORMED", "Transformed (food, drink or other)", "s2q25"),
-    ("SOLD", "Sold or to be sold", "s2q26"),
-    ("HOUSEHOLD", "Household consumption", "s2q29"),
-    ("WAGE", "Wage for hired labour", "s2q30"),
-    ("RENT", "Farm rent", "s2q31"),
-    ("GIFT", "Offered as a gift", "s2q32"),
-    ("EXCHANGE", "Exchanged for other things", "s2q33"),
-    ("SEED", "Used as seed", "s2q34"),
-    ("FODDER", "Used as fodder", "s2q35"),
-    ("STORED", "Stored or to be stored", "s2q36"),
-    ("OTHER", "Other use not mentioned", "s2q40"),
-]
-# (LOSS_CODE, LOSS_LABEL, SOURCE_QUESTION, LOSS_STAGE) - stage per questionnaire
-# header: 2.41-2.44 pre-harvest losses, 2.45-2.50 post-harvest losses.
-LOSS_TYPES = [
-    ("THEFT", "Stolen at farm level", "s2q41", "PRE"),
-    ("PEST", "Damaged by insects or pests at farm level", "s2q42", "PRE"),
-    ("ANIMAL", "Lost to birds or other animals", "s2q43", "PRE"),
-    ("FALLEN", "Stalks fallen to the ground", "s2q44", "PRE"),
-    ("HARVEST", "Lost during harvesting procedures", "s2q45", "POST"),
-    ("TRANSPORT", "Lost in transport of produce", "s2q46", "POST"),
-    ("STORAGE", "Lost during storage procedures", "s2q47", "POST"),
-    ("PROCESSING", "Lost during harvest processing", "s2q48", "POST"),
-    ("PACKAGING", "Lost during packaging", "s2q49", "POST"),
-    ("SALES", "Lost at sales", "s2q50", "POST"),
-]
-USE_COLS = [u[2] for u in USE_TYPES]
-LOSS_COLS = [l[2] for l in LOSS_TYPES]
-NUMERIC_COLS = ["s2q2", "plot_weight", "s2q21", "s2q22", "s2q39"] + USE_COLS + LOSS_COLS
-READ_COLS = (["id", "Segment_ID", "s1q1", "s1q2", "s1q3", "s1q6", "s1q7", "s1q8", "s1q9",
-              "s2q1", "s2q4", "CropCategory"] + NUMERIC_COLS)
-TRIGGER = "TRG_LOSS_RECORD_AUDIT"
-EST_BYTES_PER_ROW = 450      # rough, incl. indexes
-EST_OVERHEAD_BYTES = 3_000_000
+YEAR = "2023/2024"
+COMMIT_EVERY = 250
+
+USE_FIELDS = {
+    "s2q25_1": ("TRANSFORM_FOOD", "Transformed for food"),
+    "s2q25_2": ("TRANSFORM_DRINK", "Transformed for drink"),
+    "s2q25_3": ("TRANSFORM_OTHER", "Transformed for other use"),
+    "s2q26": ("SOLD", "Sold"),
+    "s2q29": ("HOUSEHOLD", "Household consumption"),
+    "s2q30": ("LABOUR", "Wage for hired labour"),
+    "s2q31": ("FARM_RENT", "Farm rent"),
+    "s2q32": ("GIFT", "Gift"),
+    "s2q33": ("EXCHANGE", "Exchange"),
+    "s2q34": ("SEED", "Seed"),
+    "s2q35": ("FODDER", "Fodder"),
+    "s2q36": ("STORED", "Stored"),
+    "s2q38": ("PUBLIC_STORAGE", "Public storage"),
+    "s2q40": ("OTHER_USE", "Other use"),
+}
+
+LOSS_FIELDS = {
+    "s2q41": ("THEFT", "Stolen at farm", "PRE"),
+    "s2q42": ("PESTS", "Insects and pests", "PRE"),
+    "s2q43": ("ANIMALS", "Birds and other animals", "PRE"),
+    "s2q44": ("FALLEN", "Stalks fallen to ground", "PRE"),
+    "s2q45": ("HARVESTING", "Harvesting procedures", "POST"),
+    "s2q46": ("TRANSPORT", "Transport", "POST"),
+    "s2q47": ("STORAGE", "Storage", "POST"),
+    "s2q48": ("PROCESSING", "Harvest processing", "POST"),
+    "s2q49": ("PACKAGING", "Packaging", "POST"),
+    "s2q50": ("SALES", "Sales", "POST"),
+}
 
 
-# ----------------------------------------------------------------------------
-# helpers
-# ----------------------------------------------------------------------------
-def clean(v):
-    """NaN -> None; strip strings."""
-    if v is None:
+def number(value):
+    value = (value or "").strip()
+    if not value:
         return None
-    if isinstance(v, float) and v != v:
-        return None
-    if isinstance(v, str):
-        v = v.strip()
-        return v or None
-    return v
-
-
-def num(v, nd=3):
-    v = clean(v)
-    return None if v is None else round(float(v), nd)
-
-
-def sid(v):
-    v = clean(v)
-    return None if v is None else str(int(v))
-
-
-def load_season(data_dir, season):
-    folder, fname = SEASON_FILES[season]
-    path = os.path.join(data_dir, folder, "dataset", fname)
-    if not os.path.isfile(path):
-        sys.exit(f"ERROR: file not found: {path}")
-    df = pd.read_csv(path, usecols=READ_COLS, low_memory=False)
-    df["season"] = season
-    return df, fname
-
-
-def row_rejects(df):
-    """Vectorised row-level validation (rows that cannot be loaded). Returns Series of reason or ''."""
-    reason = pd.Series("", index=df.index)
-    for col in ["Segment_ID", "s1q6", "s2q1", "s2q4", "s1q1", "s1q2"]:
-        reason = reason.where(~df[col].isna() | (reason != ""), f"missing required field {col}")
-    return reason
-
-
-def sanitize(df):
-    """Negative quantities / impossible ages are NOT recoded: the single value is set to NULL
-    (the row is kept) and logged with its original value. Returns (df, issues)."""
-    issues = []
-    checks = [(c, df[c] < 0, "negative value") for c in NUMERIC_COLS]
-    checks.append(("s1q9", (df["s1q9"] < 0) | (df["s1q9"] > 120), "age outside 0-120"))
-    for col, mask, label in checks:
-        for r in df[mask].itertuples():
-            val = getattr(r, col)
-            issues.append((int(r.id), f"DATA_QUALITY: {label} in {col} ({val}); value not loaded (set to NULL), row kept",
-                           json.dumps({"id": int(r.id), "column": col, "original_value": float(val)})))
-        df.loc[mask, col] = float("nan")
-    return df, issues
-
-
-def sample_farm_units(df, target_rows, seed):
-    """Reproducible sample of WHOLE farm units, stratified by season+district."""
-    total = len(df)
-    if target_rows is None or target_rows >= total:
-        return df
-    rng = random.Random(seed)
-    keep = []
-    for (season, district), g in df.groupby(["season", "s1q2"]):
-        quota = max(1, round(target_rows * len(g) / total))
-        units = list(g.groupby(["Segment_ID", "s1q6"]).groups.items())
-        units.sort(key=lambda kv: kv[0])
-        rng.shuffle(units)
-        got = 0
-        for _, idx in units:
-            keep.extend(idx)
-            got += len(idx)
-            if got >= quota:
-                break
-    return df.loc[sorted(keep)]
-
-
-# ----------------------------------------------------------------------------
-# pure transformation (testable without a database)
-# ----------------------------------------------------------------------------
-def build_plan(df):
-    """df: valid rows of ONE or more seasons. Returns dict of row lists."""
-    df = df.sort_values(["season", "id"]).copy()
-    plan = {"farm_unit": [], "plot": [], "plot_crop": [], "production": [],
-            "utilization": [], "loss": [], "conflicts": []}
-
-    def conflicts(g, cols, level, keyfn):
-        n = g[cols].nunique(dropna=True)
-        bad = n[(n > 1).any(axis=1)]
-        for k, row in bad.iterrows():
-            fields = [c for c in cols if row[c] > 1]
-            first_id = int(g.get_group(k)["id"].iloc[0])
-            plan["conflicts"].append({"season": k[0], "source_row": first_id,
-                                      "reason": f"DATA_CONFLICT [{level}] {keyfn(k)}: differing values in "
-                                                f"{','.join(fields)}; kept first non-null value"})
-
-    # --- farm units: (season, segment, farmer)
-    gk = ["season", "Segment_ID", "s1q6"]
-    g = df.groupby(gk, sort=False)
-    fu = g.agg(province=("s1q1", "first"), district=("s1q2", "first"), stratum=("s1q3", "first"),
-               ftype=("s1q7", "first"), gender=("s1q8", "first"), age=("s1q9", "first"),
-               first_id=("id", "first")).reset_index()
-    conflicts(g, ["s1q1", "s1q2", "s1q3", "s1q7", "s1q8", "s1q9"], "FARM_UNIT",
-              lambda k: f"season {k[0]} segment {int(k[1])} farmer {int(k[2])}")
-    for r in fu.itertuples(index=False):
-        age = clean(r.age)
-        plan["farm_unit"].append({
-            "season": r.season, "segment": sid(r.Segment_ID), "farmer": sid(r.s1q6),
-            "province": clean(r.province), "district": clean(r.district),
-            "stratum": clean(r.stratum), "ftype": clean(r.ftype), "gender": clean(r.gender),
-            "age": None if age is None else int(round(age)), "first_id": int(r.first_id)})
-
-    # --- plots: (season, segment, farmer, plot)
-    pk = gk + ["s2q1"]
-    g = df.groupby(pk, sort=False)
-    pl = g.agg(area=("s2q2", "first"), weight=("plot_weight", "first"), first_id=("id", "first")).reset_index()
-    conflicts(g, ["s2q2", "plot_weight"], "PLOT",
-              lambda k: f"season {k[0]} segment {int(k[1])} farmer {int(k[2])} plot {int(k[3])}")
-    for r in pl.itertuples(index=False):
-        plan["plot"].append({"season": r.season, "segment": sid(r.Segment_ID), "farmer": sid(r.s1q6),
-                             "plot": sid(r.s2q1), "area": num(r.area), "weight": num(r.weight, 8)})
-
-    # --- plot_crop: one source row each (key verified unique)
-    for r in df.itertuples(index=False):
-        plan["plot_crop"].append({"season": r.season, "segment": sid(r.Segment_ID), "farmer": sid(r.s1q6),
-                                  "plot": sid(r.s2q1), "crop": clean(r.s2q4), "crop_category": clean(r.CropCategory),
-                                  "harvest": num(r.s2q21)})
-
-    # --- production records + utilization + loss: (season, segment, farmer, crop)
-    ck = gk + ["s2q4"]
-    vcols = ["s2q22", "s2q39"] + USE_COLS + LOSS_COLS
-    g = df.groupby(ck, sort=False)
-    pr = g[vcols + ["id"]].first().reset_index()
-    sizes = g.size().rename("n").reset_index()
-    pr = pr.merge(sizes, on=ck)
-    conflicts(g, vcols, "PRODUCTION_RECORD",
-              lambda k: f"season {k[0]} segment {int(k[1])} farmer {int(k[2])} crop {k[3]}")
-    for r in pr.to_dict("records"):
-        key = {"season": r["season"], "segment": sid(r["Segment_ID"]), "farmer": sid(r["s1q6"]),
-               "crop": clean(r["s2q4"])}
-        src = f"{r['season']}:{int(r['id'])}" + (f"+{int(r['n']) - 1}" if r["n"] > 1 else "")
-        plan["production"].append({**key, "total": num(r["s2q22"]), "reported_loss": num(r["s2q39"]), "src": src})
-        for code, _, q in USE_TYPES:
-            v = num(r[q])
-            if v is not None and v > 0:
-                plan["utilization"].append({**key, "code": code, "qty": v})
-        for code, _, q, _ in LOSS_TYPES:
-            v = num(r[q])
-            if v is not None and v > 0:
-                plan["loss"].append({**key, "code": code, "qty": v})
-    # integrity self-checks against the Oracle unique constraints
-    assert len({(r["season"], r["segment"], r["farmer"]) for r in plan["farm_unit"]}) == len(plan["farm_unit"]), "dup farm unit"
-    assert len({(r["season"], r["segment"], r["farmer"], r["plot"]) for r in plan["plot"]}) == len(plan["plot"]), "dup plot"
-    assert len({(r["season"], r["segment"], r["farmer"], r["plot"], r["crop"]) for r in plan["plot_crop"]}) == len(plan["plot_crop"]), "dup plot_crop"
-    assert len({(r["season"], r["segment"], r["farmer"], r["crop"]) for r in plan["production"]}) == len(plan["production"]), "dup production"
-    return plan
-
-
-def summarize(plan, rows_read, rejects):
-    return {
-        "source_rows_read": rows_read, "rows_rejected": rejects,
-        "farm_unit": len(plan["farm_unit"]), "plot": len(plan["plot"]),
-        "plot_crop": len(plan["plot_crop"]), "production_record": len(plan["production"]),
-        "utilization_positive_rows": len(plan["utilization"]), "loss_record_positive_rows": len(plan["loss"]),
-        "data_conflicts_logged": len(plan["conflicts"]),
-        "data_quality_values_nulled": len(plan.get("quality", [])),
-        "estimated_bytes_data_only": EST_BYTES_PER_ROW * rows_read,
-    }
-
-
-# ----------------------------------------------------------------------------
-# database part
-# ----------------------------------------------------------------------------
-def connect():
-    import oracledb
-    user = os.environ.get("ORACLE_USER") or input("Oracle username: ").strip()
-    pw = os.environ.get("ORACLE_PASSWORD") or getpass.getpass("Oracle password (hidden): ")
-    dsn = os.environ.get("ORACLE_DSN", "tcps://db.freesql.com:2484/26ai_un3c1")
-    return oracledb.connect(user=user, password=pw, dsn=dsn)
-
-
-def ins(cur, table, cols, rows):
-    if not rows:
-        return
-    binds = ",".join(f":{i + 1}" for i in range(len(cols)))
-    cur.executemany(f"INSERT INTO {table} ({','.join(cols)}) VALUES ({binds})", [[r[c] for c in cols] for r in rows])
-
-
-def ensure(cur, table, keys, rows, extra=()):
-    """Insert rows whose key tuple is not present yet (identity IDs are generated by Oracle)."""
-    cur.execute(f"SELECT {','.join(keys)} FROM {table}")
-    have = {tuple(r) for r in cur.fetchall()}
-    seen, new = set(), []
-    for r in rows:
-        k = tuple(r[c] for c in keys)
-        if k not in have and k not in seen:
-            seen.add(k)
-            new.append(r)
-    ins(cur, table, list(keys) + list(extra), new)
-    return len(new)
-
-
-def idmap(cur, sql, binds=None):
-    cur.execute(sql, binds or [])
-    return {tuple(r[1:]): r[0] for r in cur.fetchall()}
-
-
-def db_load(plan_by_season, files, valid_counts, reject_rows, rows_read_by_season, args):
-    cur_conn = connect()
-    cur = cur_conn.cursor()
     try:
-        print(f"Connected as {cur_conn.username}")
-        cur.execute("SELECT COUNT(*) FROM farm_unit")
-        if cur.fetchone()[0] > 0:
-            sys.exit("ABORT: FARM_UNIT already contains data. Run sql/12_reset_load.sql first (no rerun on top of data).")
-        cur.execute("SELECT NVL(SUM(bytes),0), NVL(MAX(max_bytes),0) FROM user_ts_quotas")
-        used, mx = cur.fetchone()
-        est = EST_OVERHEAD_BYTES + EST_BYTES_PER_ROW * sum(rows_read_by_season.values())
-        print(f"Tablespace quota: used={used:,} max={mx:,} (-1 = unlimited); rough estimate for this load={est:,} bytes")
-        if mx > 0 and used + est > mx and not args.force:
-            sys.exit("ABORT: estimated size exceeds your tablespace quota. Lower --target-rows or use --force to try anyway.")
-
-        print("Disabling audit trigger for the bulk load ...")
-        cur.execute(f"ALTER TRIGGER {TRIGGER} DISABLE")
-
-        allplan = defaultdict(list)
-        for p in plan_by_season.values():
-            for k, v in p.items():
-                allplan[k].extend(v)
-
-        # ---- reference tables
-        for s in plan_by_season:
-            ensure(cur, "season", ["season_code", "agricultural_year"],
-                   [{"season_code": s, "agricultural_year": AGR_YEAR, "source_filename": files[s]}],
-                   extra=["source_filename"])
-        ensure(cur, "geographic_area", ["province", "district"], allplan["farm_unit"])
-        ensure(cur, "stratum", ["stratum_name"], [{"stratum_name": r["stratum"]} for r in allplan["farm_unit"] if r["stratum"]])
-        ensure(cur, "farm_type", ["source_value"], [{"source_value": r["ftype"]} for r in allplan["farm_unit"] if r["ftype"]])
-        ensure(cur, "crop_category", ["category_name"], [{"category_name": r["crop_category"]} for r in allplan["plot_crop"]])
-        cat = idmap(cur, "SELECT category_id, category_name FROM crop_category")
-        crops = {}
-        for r in allplan["plot_crop"]:
-            crops[r["crop"]] = r["crop_category"]
-        ensure(cur, "crop", ["crop_name"], [{"crop_name": c} for c in crops])
-        cur.execute("SELECT crop_name FROM crop WHERE category_id IS NULL")
-        for (cn,) in cur.fetchall():
-            cur.execute("UPDATE crop SET category_id=:1 WHERE crop_name=:2", [cat[(crops[cn],)], cn])
-        ensure(cur, "use_type", ["use_code", "use_label", "source_question"],
-               [{"use_code": a, "use_label": b, "source_question": c} for a, b, c in USE_TYPES])
-        ensure(cur, "loss_type", ["loss_code", "loss_label", "source_question", "loss_stage"],
-               [{"loss_code": a, "loss_label": b, "source_question": c, "loss_stage": d} for a, b, c, d in LOSS_TYPES])
-        season_id = {k[0]: v for k, v in idmap(cur, "SELECT season_id, season_code FROM season WHERE agricultural_year=:1", [AGR_YEAR]).items()}
-        area_id = idmap(cur, "SELECT area_id, province, district FROM geographic_area")
-        strat_id = {k[0]: v for k, v in idmap(cur, "SELECT stratum_id, stratum_name FROM stratum").items()}
-        ftype_id = {k[0]: v for k, v in idmap(cur, "SELECT farm_type_id, source_value FROM farm_type").items()}
-        crop_id = {k[0]: v for k, v in idmap(cur, "SELECT crop_id, crop_name FROM crop").items()}
-
-        counts = {}
-        for s, plan in plan_by_season.items():
-            print(f"--- Season {s}: loading {rows_read_by_season[s]:,} source rows")
-            bid = cur.var(int)
-            cur.execute("INSERT INTO import_batch (source_filename, season_code) VALUES (:1,:2) RETURNING batch_id INTO :3",
-                        [files[s], s, bid])
-            batch_id = bid.getvalue()[0]
-            sid_ = season_id[s]
-
-            # farm units
-            rows = [{"season_id": sid_, "segment_id": r["segment"], "farmer_source_id": r["farmer"],
-                     "area_id": area_id[(r["province"], r["district"])],
-                     "stratum_id": strat_id.get(r["stratum"]), "farm_type_id": ftype_id.get(r["ftype"]),
-                     "gender": r["gender"], "age_years": r["age"]} for r in plan["farm_unit"]]
-            ins(cur, "farm_unit", list(rows[0].keys()), rows)
-            fu = {k: v for k, v in idmap(cur, "SELECT farm_unit_id, segment_id, farmer_source_id FROM farm_unit WHERE season_id=:1", [sid_]).items()}
-
-            # plots
-            rows = [{"farm_unit_id": fu[(r["segment"], r["farmer"])], "plot_number": r["plot"],
-                     "plot_area_m2": r["area"], "plot_weight": r["weight"]} for r in plan["plot"]]
-            ins(cur, "plot", list(rows[0].keys()), rows)
-            pl = idmap(cur, "SELECT p.plot_id, f.segment_id, f.farmer_source_id, p.plot_number FROM plot p "
-                            "JOIN farm_unit f ON f.farm_unit_id=p.farm_unit_id WHERE f.season_id=:1", [sid_])
-
-            # plot_crop
-            rows = [{"plot_id": pl[(r["segment"], r["farmer"], r["plot"])], "crop_id": crop_id[r["crop"]],
-                     "plot_harvest_kg": r["harvest"]} for r in plan["plot_crop"]]
-            ins(cur, "plot_crop", list(rows[0].keys()), rows)
-
-            # production records
-            rows = [{"farm_unit_id": fu[(r["segment"], r["farmer"])], "crop_id": crop_id[r["crop"]],
-                     "total_crop_harvest_kg": r["total"], "utilization_reported_loss_kg": r["reported_loss"],
-                     "source_row_key": r["src"]} for r in plan["production"]]
-            ins(cur, "production_record", list(rows[0].keys()), rows)
-            pr = idmap(cur, "SELECT pr.production_id, f.segment_id, f.farmer_source_id, c.crop_name FROM production_record pr "
-                            "JOIN farm_unit f ON f.farm_unit_id=pr.farm_unit_id JOIN crop c ON c.crop_id=pr.crop_id "
-                            "WHERE f.season_id=:1", [sid_])
-            ins(cur, "utilization", ["production_id", "use_code", "quantity_kg"],
-                [{"production_id": pr[(r["segment"], r["farmer"], r["crop"])], "use_code": r["code"], "quantity_kg": r["qty"]}
-                 for r in plan["utilization"]])
-            ins(cur, "loss_record", ["production_id", "loss_code", "quantity_kg"],
-                [{"production_id": pr[(r["segment"], r["farmer"], r["crop"])], "loss_code": r["code"], "quantity_kg": r["qty"]}
-                 for r in plan["loss"]])
-
-            # rejects + conflicts (direct insert; no dependency on package transaction behaviour)
-            rej = reject_rows.get(s, [])
-            for sr, reason, payload in rej:
-                cur.execute("INSERT INTO import_reject (batch_id, source_row_number, reject_reason, raw_payload) VALUES (:1,:2,:3,:4)",
-                            [batch_id, sr, reason[:1000], payload])
-            for c in plan["conflicts"]:
-                cur.execute("INSERT INTO import_reject (batch_id, source_row_number, reject_reason, raw_payload) VALUES (:1,:2,:3,:4)",
-                            [batch_id, c["source_row"], c["reason"][:1000], None])
-            for sr, reason, payload in plan.get("quality", []):
-                cur.execute("INSERT INTO import_reject (batch_id, source_row_number, reject_reason, raw_payload) VALUES (:1,:2,:3,:4)",
-                            [batch_id, sr, reason[:1000], payload])
-            loaded = len(plan["plot_crop"])
-            read = rows_read_by_season[s]
-            cur.execute("UPDATE import_batch SET completed_at=SYSTIMESTAMP, rows_read=:1, rows_loaded=:2, rows_rejected=:3, "
-                        "batch_status='COMPLETED' WHERE batch_id=:4", [read, loaded, len(rej), batch_id])
-            counts[s] = {"batch_id": batch_id, "rows_read": read, "rows_loaded": loaded, "rows_rejected": len(rej),
-                         "conflicts": len(plan["conflicts"]), "quality_notes": len(plan.get("quality", []))}
-
-        cur.execute(f"ALTER TRIGGER {TRIGGER} ENABLE")
-        cur_conn.commit()
-        print("COMMITTED. Audit trigger re-enabled.")
-        return counts
-    except BaseException:
-        cur_conn.rollback()
-        try:
-            cur.execute(f"ALTER TRIGGER {TRIGGER} ENABLE")
-        except Exception:
-            pass
-        print("ERROR: load rolled back. Trigger re-enabled.", file=sys.stderr)
-        raise
-    finally:
-        cur_conn.close()
+        result = Decimal(value)
+    except InvalidOperation as exc:
+        raise ValueError(f"Invalid numeric value: {value}") from exc
+    if not result.is_finite():
+        raise ValueError(f"Non-finite numeric value: {value}")
+    return result
 
 
-# ----------------------------------------------------------------------------
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--data-dir", required=True, help="folder that contains Season_A__Crop_Production etc.")
-    ap.add_argument("--target-rows", type=int, default=5000, help="sample size in source rows (default 5000)")
-    ap.add_argument("--full", action="store_true", help="load ALL rows (needs large quota)")
-    ap.add_argument("--seed", type=int, default=2024)
-    ap.add_argument("--dry-run", action="store_true", help="transform + count only; no database connection")
-    ap.add_argument("--force", action="store_true", help="ignore the quota estimate")
-    args = ap.parse_args()
+def nonnegative(value, field, notes):
+    result = number(value)
+    if result is not None and result < 0:
+        notes.append(f"Skipped negative {field}={result}")
+        return None
+    return result
 
-    frames, files, rejected, quality = [], {}, {}, {}
-    for s in "ABC":
-        df, fname = load_season(args.data_dir, s)
-        files[s] = fname
-        df, issues = sanitize(df)
-        quality[s] = {i[0]: [] for i in issues}
-        for i in issues:
-            quality[s][i[0]].append(i)
-        reasons = row_rejects(df)
-        bad = df[reasons != ""]
-        rejected[s] = [(int(r.id), reasons[r.Index], json.dumps({c: clean(getattr(r, c)) for c in ["id", "Segment_ID", "s1q6", "s2q1", "s2q4"]}, default=str))
-                       for r in bad.itertuples()]
-        frames.append(df[reasons == ""])
-    all_valid = pd.concat(frames, ignore_index=True)
-    sample = sample_farm_units(all_valid, None if args.full else args.target_rows, args.seed)
 
-    plan_by_season, rows_read = {}, {}
-    for s in "ABC":
-        part = sample[sample["season"] == s]
-        if part.empty:
+def lookup_id(cursor, table, id_column, key_column, value):
+    cursor.execute(
+        f"SELECT {id_column} FROM {table} WHERE {key_column}=:v",
+        v=value,
+    )
+    result = cursor.fetchone()
+    return result[0] if result else None
+
+
+def merge_lookup(cursor, table, key_column, value):
+    cursor.execute(
+        f"""
+        MERGE INTO {table} t
+        USING (SELECT :v val FROM dual) s
+        ON (t.{key_column}=s.val)
+        WHEN NOT MATCHED THEN
+          INSERT ({key_column}) VALUES (s.val)
+        """,
+        v=value,
+    )
+
+
+def get_season_id(cursor, season):
+    cursor.execute(
+        """
+        MERGE INTO season t
+        USING (
+            SELECT :s season_code, :y agricultural_year,
+                   :f source_filename
+            FROM dual
+        ) x
+        ON (t.season_code=x.season_code
+            AND t.agricultural_year=x.agricultural_year)
+        WHEN NOT MATCHED THEN
+          INSERT (season_code, agricultural_year, source_filename)
+          VALUES (x.season_code, x.agricultural_year, x.source_filename)
+        """,
+        s=season,
+        y=YEAR,
+        f=FILES[season].name,
+    )
+
+    cursor.execute(
+        """
+        SELECT season_id FROM season
+        WHERE season_code=:s AND agricultural_year=:y
+        """,
+        s=season,
+        y=YEAR,
+    )
+    return cursor.fetchone()[0]
+
+
+def create_batch(cursor, season):
+    batch_var = cursor.var(oracledb.DB_TYPE_NUMBER)
+    cursor.execute(
+        """
+        INSERT INTO import_batch
+            (source_filename, season_code, rows_read,
+             rows_loaded, rows_rejected, batch_status)
+        VALUES (:f, :s, 0, 0, 0, 'LOADING')
+        RETURNING batch_id INTO :b
+        """,
+        f=FILES[season].name,
+        s=season,
+        b=batch_var,
+    )
+    return int(batch_var.getvalue()[0])
+
+
+def load_row(cursor, season_id, batch_id, row_number, row, season):
+    notes = []
+    raw = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
+
+    cursor.execute(
+        """
+        INSERT INTO stg_crop_production
+            (batch_id, season_code, source_row_number,
+             raw_payload, processing_status)
+        VALUES (:b, :s, :n, :p, 'PENDING')
+        """,
+        b=batch_id,
+        s=season,
+        n=row_number,
+        p=raw,
+    )
+
+    province = (row.get("s1q1") or "").strip()
+    district = (row.get("s1q2") or "").strip()
+    segment = (row.get("s1q4") or "").strip()
+    farmer = (row.get("s1q6") or "").strip()
+    plot_number = (row.get("s2q1") or "").strip()
+
+    crop_main = (row.get("s2q4") or "").strip()
+    crop_other = (row.get("s2q4_o") or "").strip()
+    if crop_main.lower() in ("other", "other crop", "other crops") and crop_other:
+        crop_name = crop_other
+    else:
+        crop_name = crop_main or crop_other
+
+    category = (row.get("CropCategory") or "").strip()
+
+    if not all((province, district, segment, farmer, plot_number, crop_name)):
+        raise ValueError("Missing required farm, plot or crop identifier")
+
+    age = number(row.get("s1q9"))
+    if age is not None:
+        if age != age.to_integral_value() or age < 0 or age > 120:
+            raise ValueError(f"Invalid farmer age: {age}")
+
+    area = nonnegative(row.get("s2q2"), "s2q2 plot area", notes)
+    weight = nonnegative(row.get("plot_weight"), "plot_weight", notes)
+
+    # Geographic area
+    cursor.execute(
+        """
+        MERGE INTO geographic_area t
+        USING (SELECT :p province, :d district FROM dual) s
+        ON (t.province=s.province AND t.district=s.district)
+        WHEN NOT MATCHED THEN
+          INSERT (province, district) VALUES (s.province, s.district)
+        """,
+        p=province,
+        d=district,
+    )
+    cursor.execute(
+        """
+        SELECT area_id FROM geographic_area
+        WHERE province=:p AND district=:d
+        """,
+        p=province,
+        d=district,
+    )
+    area_id = cursor.fetchone()[0]
+
+    # Stratum
+    stratum = (row.get("s1q3") or "").strip()
+    stratum_id = None
+    if stratum:
+        merge_lookup(cursor, "stratum", "stratum_name", stratum)
+        stratum_id = lookup_id(
+            cursor, "stratum", "stratum_id", "stratum_name", stratum
+        )
+
+    # Farm type
+    farm_type = (row.get("s1q7") or "").strip()
+    farm_type_id = None
+    if farm_type:
+        merge_lookup(cursor, "farm_type", "source_value", farm_type)
+        farm_type_id = lookup_id(
+            cursor, "farm_type", "farm_type_id", "source_value", farm_type
+        )
+
+    # Farm unit
+    cursor.execute(
+        """
+        MERGE INTO farm_unit t
+        USING (
+            SELECT :sid sid, :seg seg, :farmer farmer FROM dual
+        ) s
+        ON (t.season_id=s.sid AND t.segment_id=s.seg
+            AND t.farmer_source_id=s.farmer)
+        WHEN MATCHED THEN UPDATE SET
+            t.area_id=NVL(t.area_id,:area),
+            t.stratum_id=NVL(t.stratum_id,:stratum),
+            t.farm_type_id=NVL(t.farm_type_id,:farmtype),
+            t.gender=NVL(t.gender,:gender),
+            t.age_years=NVL(t.age_years,:age)
+        WHEN NOT MATCHED THEN INSERT
+            (season_id, segment_id, farmer_source_id, area_id,
+             stratum_id, farm_type_id, gender, age_years)
+        VALUES
+            (s.sid, s.seg, s.farmer, :area, :stratum,
+             :farmtype, :gender, :age)
+        """,
+        sid=season_id,
+        seg=segment,
+        farmer=farmer,
+        area=area_id,
+        stratum=stratum_id,
+        farmtype=farm_type_id,
+        gender=(row.get("s1q8") or "").strip() or None,
+        age=age,
+    )
+
+    cursor.execute(
+        """
+        SELECT farm_unit_id FROM farm_unit
+        WHERE season_id=:s AND segment_id=:g AND farmer_source_id=:f
+        """,
+        s=season_id,
+        g=segment,
+        f=farmer,
+    )
+    farm_id = cursor.fetchone()[0]
+
+    # Crop category and crop
+    category_id = None
+    if category:
+        merge_lookup(cursor, "crop_category", "category_name", category)
+        category_id = lookup_id(
+            cursor, "crop_category", "category_id", "category_name", category
+        )
+
+    cursor.execute(
+        """
+        MERGE INTO crop t
+        USING (SELECT :name crop_name FROM dual) s
+        ON (t.crop_name=s.crop_name)
+        WHEN MATCHED THEN UPDATE SET
+            t.category_id=NVL(t.category_id,:cat)
+        WHEN NOT MATCHED THEN
+          INSERT (crop_name, category_id)
+          VALUES (s.crop_name, :cat)
+        """,
+        name=crop_name,
+        cat=category_id,
+    )
+    crop_id = lookup_id(
+        cursor, "crop", "crop_id", "crop_name", crop_name
+    )
+
+    # Plot
+    cursor.execute(
+        """
+        MERGE INTO plot t
+        USING (SELECT :f farm_id, :n plot_no FROM dual) s
+        ON (t.farm_unit_id=s.farm_id AND t.plot_number=s.plot_no)
+        WHEN MATCHED THEN UPDATE SET
+            t.plot_area_m2=NVL(t.plot_area_m2,:area),
+            t.plot_weight=NVL(t.plot_weight,:weight)
+        WHEN NOT MATCHED THEN
+          INSERT (farm_unit_id, plot_number, plot_area_m2, plot_weight)
+          VALUES (s.farm_id, s.plot_no, :area, :weight)
+        """,
+        f=farm_id,
+        n=plot_number,
+        area=area,
+        weight=weight,
+    )
+    cursor.execute(
+        """
+        SELECT plot_id FROM plot
+        WHERE farm_unit_id=:f AND plot_number=:n
+        """,
+        f=farm_id,
+        n=plot_number,
+    )
+    plot_id = cursor.fetchone()[0]
+
+    # Plot-level crop harvest
+    plot_harvest = nonnegative(row.get("s2q21"), "s2q21", notes)
+    cursor.execute(
+        """
+        MERGE INTO plot_crop t
+        USING (SELECT :p plot_id, :c crop_id FROM dual) s
+        ON (t.plot_id=s.plot_id AND t.crop_id=s.crop_id)
+        WHEN MATCHED THEN UPDATE SET
+            t.plot_harvest_kg=NVL(t.plot_harvest_kg,:q)
+        WHEN NOT MATCHED THEN
+          INSERT (plot_id, crop_id, plot_harvest_kg)
+          VALUES (s.plot_id, s.crop_id, :q)
+        """,
+        p=plot_id,
+        c=crop_id,
+        q=plot_harvest,
+    )
+
+    # Farmer-crop harvest and reported loss are stored once per pair.
+    harvest = nonnegative(row.get("s2q22"), "s2q22", notes)
+    reported_loss = nonnegative(row.get("s2q39"), "s2q39", notes)
+    source_key = (row.get("id") or "").strip()[:200] or None
+
+    cursor.execute(
+        """
+        MERGE INTO production_record t
+        USING (SELECT :f farm_id, :c crop_id FROM dual) s
+        ON (t.farm_unit_id=s.farm_id AND t.crop_id=s.crop_id)
+        WHEN MATCHED THEN UPDATE SET
+            t.total_crop_harvest_kg=NVL(t.total_crop_harvest_kg,:harvest),
+            t.utilization_reported_loss_kg=
+                NVL(t.utilization_reported_loss_kg,:loss),
+            t.source_row_key=NVL(t.source_row_key,:sourcekey)
+        WHEN NOT MATCHED THEN
+          INSERT (farm_unit_id, crop_id, total_crop_harvest_kg,
+                  utilization_reported_loss_kg, source_row_key)
+          VALUES (s.farm_id, s.crop_id, :harvest, :loss, :sourcekey)
+        """,
+        f=farm_id,
+        c=crop_id,
+        harvest=harvest,
+        loss=reported_loss,
+        sourcekey=source_key,
+    )
+
+    cursor.execute(
+        """
+        SELECT production_id FROM production_record
+        WHERE farm_unit_id=:f AND crop_id=:c
+        """,
+        f=farm_id,
+        c=crop_id,
+    )
+    production_id = cursor.fetchone()[0]
+
+    # Utilization
+    for field, (code, label) in USE_FIELDS.items():
+        quantity = nonnegative(row.get(field), field, notes)
+        if quantity is None:
             continue
-        plan_by_season[s] = build_plan(part)
-        rows_read[s] = len(part)
-        rejected[s] = rejected[s] if args.full else []   # sampled run only reports rejects among loaded rows
-        loaded_ids = set(part["id"].astype(int))
-        plan_by_season[s]["quality"] = [i for k, lst in quality[s].items() if k in loaded_ids for i in lst]
-    report = {}
-    for s, p in plan_by_season.items():
-        report[s] = summarize(p, rows_read[s], len(rejected.get(s, [])))
-    tot = defaultdict(int)
-    for v in report.values():
-        for k, x in v.items():
-            tot[k] += x
-    report["TOTAL"] = dict(tot)
-    report["TOTAL"]["estimated_bytes_incl_overhead"] = EST_OVERHEAD_BYTES + report["TOTAL"]["estimated_bytes_data_only"]
-    print(json.dumps(report, indent=2))
-    with open("expected_counts.json", "w") as f:
-        json.dump(report, f, indent=2)
-    print("Wrote expected_counts.json (plan from the transformation; compare with the DB after loading).")
-    if args.dry_run:
-        print("DRY RUN: no database connection made.")
-        return
-    counts = db_load(plan_by_season, files, None, rejected, rows_read, args)
-    with open("load_report.json", "w") as f:
-        json.dump(counts, f, indent=2)
-    print(json.dumps(counts, indent=2))
-    print("Next: run sql/11_validate_load.sql and send me the grid.")
+
+        cursor.execute(
+            """
+            MERGE INTO use_type t
+            USING (SELECT :c code FROM dual) s
+            ON (t.use_code=s.code)
+            WHEN NOT MATCHED THEN
+              INSERT (use_code, use_label, source_question)
+              VALUES (s.code, :label, :field)
+            """,
+            c=code,
+            label=label,
+            field=field,
+        )
+        cursor.execute(
+            """
+            MERGE INTO utilization t
+            USING (SELECT :p pid, :c code FROM dual) s
+            ON (t.production_id=s.pid AND t.use_code=s.code)
+            WHEN MATCHED THEN UPDATE SET
+                t.quantity_kg=NVL(t.quantity_kg,:q)
+            WHEN NOT MATCHED THEN
+              INSERT (production_id, use_code, quantity_kg)
+              VALUES (s.pid, s.code, :q)
+            """,
+            p=production_id,
+            c=code,
+            q=quantity,
+        )
+
+    # Loss records
+    for field, (code, label, stage) in LOSS_FIELDS.items():
+        quantity = nonnegative(row.get(field), field, notes)
+        if quantity is None:
+            continue
+
+        cursor.execute(
+            """
+            MERGE INTO loss_type t
+            USING (SELECT :c code FROM dual) s
+            ON (t.loss_code=s.code)
+            WHEN NOT MATCHED THEN
+              INSERT (loss_code, loss_label, source_question, loss_stage)
+              VALUES (s.code, :label, :field, :stage)
+            """,
+            c=code,
+            label=label,
+            field=field,
+            stage=stage,
+        )
+        cursor.execute(
+            """
+            MERGE INTO loss_record t
+            USING (SELECT :p pid, :c code FROM dual) s
+            ON (t.production_id=s.pid AND t.loss_code=s.code)
+            WHEN MATCHED THEN UPDATE SET
+                t.quantity_kg=NVL(t.quantity_kg,:q)
+            WHEN NOT MATCHED THEN
+              INSERT (production_id, loss_code, quantity_kg)
+              VALUES (s.pid, s.code, :q)
+            """,
+            p=production_id,
+            c=code,
+            q=quantity,
+        )
+
+    message = "; ".join(notes)[:1000] if notes else "Normalized successfully"
+    cursor.execute(
+        """
+        UPDATE stg_crop_production
+        SET processing_status='LOADED', processing_message=:m
+        WHERE batch_id=:b AND source_row_number=:n
+        """,
+        m=message,
+        b=batch_id,
+        n=row_number,
+    )
+
+
+def load_file(cursor, connection, season, path):
+    print(f"\nStarting Season {season}: {path.name}")
+
+    season_id = get_season_id(cursor, season)
+    batch_id = create_batch(cursor, season)
+    connection.commit()
+
+    rows_read = 0
+    rows_loaded = 0
+    rows_rejected = 0
+
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as source:
+            reader = csv.DictReader(source)
+            if not reader.fieldnames:
+                raise ValueError("CSV file has no header row.")
+
+            for row_number, row in enumerate(reader, start=1):
+                rows_read += 1
+                cursor.execute("SAVEPOINT row_start")
+
+                try:
+                    load_row(
+                        cursor, season_id, batch_id, row_number, row, season
+                    )
+                    rows_loaded += 1
+
+                except Exception as error:
+                    cursor.execute("ROLLBACK TO row_start")
+                    raw = json.dumps(row, ensure_ascii=False)
+                    cursor.execute(
+                        """
+                        INSERT INTO stg_crop_production
+                            (batch_id, season_code, source_row_number,
+                             raw_payload, processing_status, processing_message)
+                        VALUES (:b, :s, :n, :p, 'REJECTED', :m)
+                        """,
+                        b=batch_id,
+                        s=season,
+                        n=row_number,
+                        p=raw,
+                        m=str(error)[:1000],
+                    )
+                    cursor.execute(
+                        """
+                        INSERT INTO import_reject
+                            (batch_id, source_row_number,
+                             reject_reason, raw_payload)
+                        VALUES (:b, :n, :r, :p)
+                        """,
+                        b=batch_id,
+                        n=row_number,
+                        r=str(error)[:1000],
+                        p=raw,
+                    )
+                    rows_rejected += 1
+
+                if rows_read % COMMIT_EVERY == 0:
+                    connection.commit()
+                    print(f"Season {season}: processed {rows_read} rows...")
+
+        cursor.execute(
+            """
+            UPDATE import_batch
+            SET completed_at=SYSTIMESTAMP,
+                rows_read=:read,
+                rows_loaded=:loaded,
+                rows_rejected=:rejected,
+                batch_status='COMPLETED'
+            WHERE batch_id=:b
+            """,
+            read=rows_read,
+            loaded=rows_loaded,
+            rejected=rows_rejected,
+            b=batch_id,
+        )
+        connection.commit()
+
+        print(
+            f"Season {season} complete: read={rows_read}, "
+            f"loaded={rows_loaded}, rejected={rows_rejected}, batch={batch_id}"
+        )
+
+    except Exception:
+        connection.rollback()
+        cursor.execute(
+            """
+            UPDATE import_batch
+            SET batch_status='FAILED', completed_at=SYSTIMESTAMP
+            WHERE batch_id=:b
+            """,
+            b=batch_id,
+        )
+        connection.commit()
+        raise
+
+
+def main():
+    user = os.getenv("CROPMON_USER")
+    password = os.getenv("CROPMON_PASSWORD")
+    dsn = os.getenv("CROPMON_DSN")
+
+    if not all((user, password, dsn)):
+        raise SystemExit(
+            "Set CROPMON_USER, CROPMON_PASSWORD and CROPMON_DSN first."
+        )
+
+    for season, path in FILES.items():
+        if not path.is_file():
+            raise SystemExit(f"CSV file not found: {path}")
+
+    connect_args = {"user": user, "password": password, "dsn": dsn}
+    wallet = os.getenv("TNS_ADMIN")
+    if wallet:
+        connect_args.update(config_dir=wallet, wallet_location=wallet)
+        wallet_password = os.getenv("ORACLE_WALLET_PASSWORD")
+        if wallet_password:
+            connect_args["wallet_password"] = wallet_password
+
+    connection = oracledb.connect(**connect_args)
+    cursor = connection.cursor()
+
+    try:
+        for season, path in FILES.items():
+            load_file(cursor, connection, season, path)
+        print("\nAll three seasons processed.")
+    finally:
+        cursor.close()
+        connection.close()
 
 
 if __name__ == "__main__":
