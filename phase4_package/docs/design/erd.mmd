@@ -1,0 +1,137 @@
+erDiagram
+    CROP_CATEGORY |o--o{ CROP : "fk_crop_crop_category ON DELETE SET NULL"
+    SEASON ||--o{ FARM_UNIT : "fk_farm_unit_season ON DELETE NO ACTION"
+    GEOGRAPHIC_AREA ||--o{ FARM_UNIT : "fk_farm_unit_geographic_area ON DELETE NO ACTION"
+    STRATUM |o--o{ FARM_UNIT : "fk_farm_unit_stratum ON DELETE SET NULL"
+    FARM_TYPE |o--o{ FARM_UNIT : "fk_farm_unit_farm_type ON DELETE SET NULL"
+    FARM_UNIT ||--o{ PLOT : "fk_plot_farm_unit ON DELETE CASCADE"
+    PLOT ||--o{ PLOT_CROP : "fk_plot_crop_plot ON DELETE CASCADE"
+    CROP ||--o{ PLOT_CROP : "fk_plot_crop_crop ON DELETE NO ACTION"
+    FARM_UNIT ||--o{ PRODUCTION_RECORD : "fk_production_record_farm_unit ON DELETE NO ACTION"
+    CROP ||--o{ PRODUCTION_RECORD : "fk_production_record_crop ON DELETE NO ACTION"
+    PRODUCTION_RECORD ||--o{ UTILIZATION : "fk_utilization_production_record ON DELETE CASCADE"
+    USE_TYPE ||--o{ UTILIZATION : "fk_utilization_use_type ON DELETE NO ACTION"
+    PRODUCTION_RECORD ||--o{ LOSS_RECORD : "fk_loss_record_production_record ON DELETE CASCADE"
+    LOSS_TYPE ||--o{ LOSS_RECORD : "fk_loss_record_loss_type ON DELETE NO ACTION"
+    IMPORT_BATCH ||--o{ IMPORT_REJECT : "fk_import_reject_import_batch ON DELETE CASCADE"
+    IMPORT_BATCH ||--o{ STG_CROP_PRODUCTION : "fk_stg_crop_production_import_batch ON DELETE NO ACTION"
+    CROP_CATEGORY {
+        NUMBER category_id PK
+        VARCHAR2 category_name UK "NN"
+    }
+    CROP {
+        NUMBER crop_id PK
+        VARCHAR2 crop_name UK "NN"
+        NUMBER category_id FK
+    }
+    FARM_TYPE {
+        NUMBER farm_type_id PK
+        VARCHAR2 source_value UK "NN"
+    }
+    STRATUM {
+        NUMBER stratum_id PK
+        VARCHAR2 stratum_name UK "NN"
+    }
+    GEOGRAPHIC_AREA {
+        NUMBER area_id PK
+        VARCHAR2 province UK "NN"
+        VARCHAR2 district UK "NN"
+    }
+    SEASON {
+        NUMBER season_id PK
+        CHAR season_code UK "NN; CK IN A,B,C"
+        VARCHAR2 agricultural_year UK "NN"
+        VARCHAR2 source_filename
+    }
+    FARM_UNIT {
+        NUMBER farm_unit_id PK
+        NUMBER season_id FK,UK "NN"
+        VARCHAR2 segment_id UK "NN"
+        VARCHAR2 farmer_source_id UK "NN"
+        NUMBER area_id FK "NN"
+        NUMBER stratum_id FK
+        NUMBER farm_type_id FK
+        VARCHAR2 gender
+        NUMBER age_years "CK age 0-120"
+    }
+    PLOT {
+        NUMBER plot_id PK
+        NUMBER farm_unit_id FK,UK "NN"
+        VARCHAR2 plot_number UK "NN"
+        NUMBER plot_area_m2 "CK non-negative"
+        NUMBER plot_weight "CK non-negative"
+    }
+    PLOT_CROP {
+        NUMBER plot_crop_id PK
+        NUMBER plot_id FK,UK "NN"
+        NUMBER crop_id FK,UK "NN"
+        NUMBER plot_harvest_kg "CK non-negative"
+    }
+    PRODUCTION_RECORD {
+        NUMBER production_id PK
+        NUMBER farm_unit_id FK,UK "NN"
+        NUMBER crop_id FK,UK "NN"
+        NUMBER total_crop_harvest_kg "CK non-negative"
+        NUMBER utilization_reported_loss_kg
+        VARCHAR2 source_row_key
+    }
+    USE_TYPE {
+        VARCHAR2 use_code PK
+        VARCHAR2 use_label "NN"
+        VARCHAR2 source_question
+    }
+    UTILIZATION {
+        NUMBER production_id PK,FK
+        VARCHAR2 use_code PK,FK
+        NUMBER quantity_kg "CK non-negative"
+    }
+    LOSS_TYPE {
+        VARCHAR2 loss_code PK
+        VARCHAR2 loss_label "NN"
+        VARCHAR2 source_question "NN"
+        VARCHAR2 loss_stage "NN; CK PRE or POST"
+    }
+    LOSS_RECORD {
+        NUMBER production_id PK,FK
+        VARCHAR2 loss_code PK,FK
+        NUMBER quantity_kg "CK non-negative"
+    }
+    LOSS_RECORD_AUDIT {
+        NUMBER audit_id PK
+        NUMBER production_id
+        VARCHAR2 loss_code
+        VARCHAR2 action_type "NN"
+        NUMBER old_quantity_kg
+        NUMBER new_quantity_kg
+        TIMESTAMP changed_at "NN; DEFAULT SYSTIMESTAMP"
+        VARCHAR2 changed_by "NN; DEFAULT USER"
+    }
+    IMPORT_BATCH {
+        NUMBER batch_id PK
+        VARCHAR2 source_filename "NN"
+        CHAR season_code "CK IN A,B,C"
+        TIMESTAMP started_at "NN; CK end after start; DEFAULT SYSTIMESTAMP"
+        TIMESTAMP completed_at "CK end after start"
+        NUMBER rows_read "NN; CK counts non-negative; DEFAULT 0"
+        NUMBER rows_loaded "NN; CK counts non-negative; DEFAULT 0"
+        NUMBER rows_rejected "NN; CK counts non-negative; DEFAULT 0"
+        VARCHAR2 batch_status "DEFAULT STARTED"
+    }
+    IMPORT_REJECT {
+        NUMBER reject_id PK
+        NUMBER batch_id FK "NN"
+        NUMBER source_row_number
+        VARCHAR2 reject_reason "NN"
+        CLOB raw_payload
+        TIMESTAMP rejected_at "NN; DEFAULT SYSTIMESTAMP"
+    }
+    STG_CROP_PRODUCTION {
+        NUMBER staging_id PK
+        NUMBER batch_id FK,UK "NN"
+        CHAR season_code "NN; CK IN A,B,C"
+        NUMBER source_row_number UK "NN; CK positive"
+        CLOB raw_payload "NN"
+        TIMESTAMP staged_at "NN; DEFAULT SYSTIMESTAMP"
+        VARCHAR2 processing_status "DEFAULT PENDING"
+        VARCHAR2 processing_message
+    }
