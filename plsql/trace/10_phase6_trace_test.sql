@@ -1,0 +1,26 @@
+-- Student: ISHIMWE Kevin
+-- ID: 20251SEN015 | Group B
+-- Project: CropMonitor | Phase VI
+
+BEGIN
+    DBMS_SESSION.SESSION_TRACE_ENABLE(
+        waits => TRUE,
+        binds => TRUE
+    );
+
+    DBMS_OUTPUT.PUT_LINE('SQL TRACE ENABLED');
+END;
+/
+
+-- Transaction/query 1
+SELECT COUNT(*) AS production_count
+FROM PRODUCTION_RECORD;
+
+SELECT COUNT(*) AS loss_count
+FROM LOSS_RECORD;
+
+BEGIN
+    DBMS_SESSION.SESSION_TRACE_DISABLE;
+    DBMS_OUTPUT.PUT_LINE('SQL TRACE DISABLED');
+END;
+/

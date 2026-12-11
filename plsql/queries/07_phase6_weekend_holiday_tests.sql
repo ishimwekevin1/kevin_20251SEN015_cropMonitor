@@ -1,0 +1,52 @@
+-- Student: ISHIMWE Kevin
+-- ID: 20251SEN015 | Group B
+-- Project: CropMonitor | Phase VI
+
+SET SERVEROUTPUT ON;
+
+DECLARE
+    v_production_id NUMBER;
+BEGIN
+    -- Saturday: operation should be allowed.
+    UPDATE PHASE6_RULE_CONFIG
+    SET TEST_DATE = DATE '2026-12-12'
+    WHERE CONFIG_ID = 1;
+
+    SELECT MIN(p.PRODUCTION_ID)
+    INTO v_production_id
+    FROM PRODUCTION_RECORD p
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM LOSS_RECORD l
+        WHERE l.PRODUCTION_ID = p.PRODUCTION_ID
+          AND l.LOSS_CODE = 'FALLEN'
+    );
+
+    INSERT INTO LOSS_RECORD (PRODUCTION_ID, LOSS_CODE, QUANTITY_KG)
+    VALUES (v_production_id, 'FALLEN', 1);
+
+    DBMS_OUTPUT.PUT_LINE('WEEKEND INSERT: ALLOWED');
+    ROLLBACK;
+
+    -- Sunday public holiday: operation should be denied.
+    UPDATE PHASE6_RULE_CONFIG
+    SET TEST_DATE = DATE '2026-12-13'
+    WHERE CONFIG_ID = 1;
+
+    BEGIN
+        INSERT INTO LOSS_RECORD (PRODUCTION_ID, LOSS_CODE, QUANTITY_KG)
+        VALUES (v_production_id, 'FALLEN', 1);
+
+        DBMS_OUTPUT.PUT_LINE('HOLIDAY INSERT: UNEXPECTEDLY ALLOWED');
+        ROLLBACK;
+    EXCEPTION
+        WHEN OTHERS THEN
+            DBMS_OUTPUT.PUT_LINE('HOLIDAY INSERT: ' || SQLERRM);
+    END;
+END;
+/
+
+-- Check the audit records.
+SELECT DB_USERNAME, TABLE_NAME, OPERATION, RESULT, DETAILS
+FROM PHASE6_AUDIT_LOG
+ORDER BY AUDIT_ID DESC;
