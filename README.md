@@ -8,7 +8,7 @@ CropMonitor is an Oracle-based database and live dashboard for exploring Rwanda 
 
 ## Project status
 
-<badge>Phases 0–VII completed</badge>
+**Status: Phases 0–VII completed.**
 
 The complete submission is on the `main` branch. The development branch `phase2-oracle-load` contains the same final project history. Older development snapshots are preserved under `archive/*` branches.
 
